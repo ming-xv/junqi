@@ -1,27 +1,12 @@
-# Junqi Public-Information AI Framework (C++17 + Python Arena)
+# Junqi AI Framework
 
-A clean, zero-dependency **C++17** development framework, isolated local referee, and automated paired-seat evaluation arena for **2-player Junqi (军棋 / Luzhanqi)** following the official **Protocol 1.0** (`INFO`/`INFORMATION`, `START`, `ARRAY`, `GO`, `BESTMOVE`, `RESULT`, `END`).
+This repository contains a C++17 player and local referee for two-player Junqi (军棋, also called Luzhanqi), along with a Python arena for local matches.
 
-> Designed as a rock-solid engineering foundation for building, testing, and benchmarking imperfect-information Junqi AI engines (search, Bayesian belief modeling, NNUE, or RL) without spending weeks debugging rules, coordinate mirroring, or competition platform quirks.
-
----
-
-## Key Features
-
-- **Exact Rules & Board Engine (`include/junqi/rules.hpp`, `src/rules.cpp`)**:
-  - 12×5 board geometry, road & railway connectivity, Engineer multi-turn railway BFS, Camp protection, HQ restrictions, combat resolution, and configurable 31-ply quiet-move termination (`shared` / `per-side`, `mover` / `next` loses).
-  - Verified against an independent standard-library Python legal-move oracle (`tools/differential_test.py`, **56,217 legal moves across 3,120 synthetic positions**).
-- **Competition-Ready Protocol 1.0 Shell (`protocol.hpp/.cpp`, `main.cpp`)**:
-  - Supports both `INFO 1.0` and `INFORMATION 1.0` handshakes, strict phase validation, deadline/work budgets (`budget.hpp`), and automatic Windows merged `stdout`/`stderr` pipe protection (`silent-stderr`).
-- **Strictly Public-Information State & Hard-Domain Tracker (`observation.hpp/.cpp`, `belief.hpp/.cpp`)**:
-  - Tracks only public observations from your seat's perspective (zero hidden-info leakage), maintaining exact feasible piece-type bitmasks for every enemy token.
-- **Isolated Local Referee & Paired-Seat Arena (`referee.hpp/.cpp`, `tools/referee_main.cpp`, `tools/arena.py`)**:
-  - Only the standalone `junqi_referee` process sees both deployments; players communicate exclusively via official Protocol 1.0 stdin/stdout.
-  - Supports symmetric seat-swapping pairs, crash/timeout/illegal-move attribution, Elo & 95% confidence intervals, verified by **15 contract tests** (`tests/arena_tests.py`).
-- **Pluggable AI Strategy Interface (`include/junqi/strategy.hpp`, `src/strategy.cpp`)**:
-  - Includes `random` and lightweight 1-ply `heuristic` baselines. Drop in your own search / belief / neural evaluation by implementing a single `DecisionFunction`.
-
----
+- `rules.cpp` implements the 12×5 board, road and railway movement, railway turns for engineers, camp and headquarters rules, and combat. The quiet-move rule supports shared or per-side counting and configurable adjudication.
+- `protocol.cpp` implements Protocol 1.0 over standard input and output. It accepts both `INFO 1.0` and `INFORMATION 1.0`, checks message order, and passes a time and work budget to the strategy. The player supports `--silent-stderr 1` for platforms that merge its output streams.
+- `observation.cpp` tracks positions from each player's point of view. `belief.cpp` tracks the possible types of enemy pieces using public events and piece inventories.
+- `strategy.cpp` includes a random legal-move baseline and a heuristic that scores legal moves using capture estimates and positional features.
+- `arena.py` runs the player programs and `junqi_referee` as separate processes. Each player receives its own deployment and public events through the match protocol. The arena records wins, draws, losses, faults by role, and response times. With at least two complete pairs that match by seed and layout hash, it reports a paired bootstrap 95% interval for the score rate.
 
 ## Directory Structure
 
@@ -30,8 +15,8 @@ junqi-framework/
 ├── include/junqi/
 │   ├── rules.hpp          # Board geometry, legal move generation, combat, quiet-31 rules
 │   ├── budget.hpp         # Wall-clock & work deadline enforcement
-│   ├── belief.hpp         # Exact public feasible-type domain tracker
-│   ├── observation.hpp    # Strictly public-information game state observer
+│   ├── belief.hpp         # Enemy piece-type constraints
+│   ├── observation.hpp    # Player-side board and public observations
 │   ├── layout.hpp         # Valid random deployment generator
 │   ├── protocol.hpp       # Protocol 1.0 session state machine
 │   ├── referee.hpp        # Isolated local referee (never linked into player)
@@ -39,8 +24,8 @@ junqi-framework/
 ├── src/                   # C++17 implementations & CLI entrypoint (main.cpp)
 ├── tools/
 │   ├── referee_main.cpp   # Standalone local referee executable
-│   ├── arena.py           # Automated paired-seat match runner (Elo & 95% CI)
-│   └── differential_test.py # Independent 56,217-move legal-move oracle
+│   ├── arena.py           # Seat-swapped matches and paired score statistics
+│   └── differential_test.py # Independent legal-move comparison
 ├── tests/
 │   ├── framework_tests.cpp # Core C++17 unit tests
 │   └── arena_tests.py      # 15 Arena contract unit tests
@@ -55,22 +40,27 @@ junqi-framework/
 
 ### 1. Build
 
-**Windows (PowerShell + MinGW-w64 `g++`):**
+On Windows, use PowerShell and MinGW-w64 `g++`.
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-**Linux / macOS:**
+On Linux or macOS, use `make` with a C++17 compiler.
+
 ```bash
 make all
 ```
 
-This builds three executables in `build/`:
+This builds three executables in `build/`.
+
 - `junqi_player(.exe)` — Protocol 1.0 player with built-in `heuristic` & `random` baselines
 - `junqi_referee(.exe)` — Isolated local referee
 - `junqi_tests(.exe)` — C++17 unit test suite
 
 ### 2. Run Verification Suite
+
+The Windows build passed the C++ framework tests and all 15 Python arena contract tests. The independent Python move generator agreed with the C++ referee on **56,217 legal moves across 3,120 synthetic positions**.
 
 ```powershell
 # C++17 unit tests
@@ -85,7 +75,7 @@ python tools/differential_test.py --referee build/junqi_referee.exe
 
 ### 3. Run an Automated Paired Match
 
-Pit the built-in `heuristic` baseline against `random` over 4 paired games (swapping first/second seats):
+Run `heuristic` against `random` for four games in two pairs. The players swap seats within each pair. The output path must be new.
 
 ```powershell
 python tools/arena.py `
@@ -98,21 +88,9 @@ python tools/arena.py `
 
 ---
 
-## Plugging In Your Own AI
+## Adding a Strategy
 
-Implement `jq::DecisionFunction` in `src/strategy.cpp` (or your own module) and wire it into `ProtocolSession` in `src/main.cpp`:
-
-```cpp
-jq::Move myEngineDecide(const jq::Observer& obs,
-                        const jq::RulesConfig& rules,
-                        std::mt19937_64& rng,
-                        jq::Budget& budget) {
-    // 1. Read legal moves: auto moves = jq::legalMoves(obs.board, 0);
-    // 2. Inspect public enemy domains: obs.belief.domain[eid]
-    // 3. Run your search / belief inference / neural evaluator within `budget`
-    // 4. Return the chosen jq::Move
-}
-```
+Pass a callable matching `jq::DecisionFunction` to `ProtocolSession` in `src/main.cpp`. It receives the current `Observer`, the rules, the RNG, and the decision budget, and returns a legal `jq::Move`. See `chooseHeuristicMove` in `src/strategy.cpp` for an example.
 
 ---
 
