@@ -1,81 +1,82 @@
-# Junqi AI Framework
+# Junqi AI Framework（二人军棋 C++17 博弈框架与隔离评测平台）
 
-This repository contains a C++17 player and local referee for two-player Junqi (军棋, also called Luzhanqi), along with a Python arena for local matches.
+本仓库是一个**零第三方依赖的 C++17 二人军棋（陆战棋暗棋）选手框架与本地裁判**，配套提供基于 Python 的隔离对战与统计评测工具。
 
-- `rules.cpp` implements the 12×5 board, road and railway movement, railway turns for engineers, camp and headquarters rules, and combat. The quiet-move rule supports shared or per-side counting and configurable adjudication.
-- `protocol.cpp` implements Protocol 1.0 over standard input and output. It accepts both `INFO 1.0` and `INFORMATION 1.0`, checks message order, and passes a time and work budget to the strategy. The player supports `--silent-stderr 1` for platforms that merge its output streams.
-- `observation.cpp` tracks positions from each player's point of view. `belief.cpp` tracks the possible types of enemy pieces using public events and piece inventories.
-- `strategy.cpp` includes a random legal-move baseline and a heuristic that scores legal moves using capture estimates and positional features.
-- `arena.py` runs the player programs and `junqi_referee` as separate processes. Each player receives its own deployment and public events through the match protocol. The arena records wins, draws, losses, faults by role, and response times. With at least two complete pairs that match by seed and layout hash, it reports a paired bootstrap 95% interval for the score rate.
+## 核心模块
 
-## Directory Structure
+- **`rules.cpp`**：实现 12×5 棋盘、公路/铁路行棋、工兵铁路转弯、行营保护、大本营锁定与完整碰子判定；连续未碰子判负（31 步规则）支持双方共用或独立计数及可配置裁决策略。
+- **`protocol.cpp`**：基于标准输入输出实现军棋协议 1.0，兼容 `INFO 1.0` 与 `INFORMATION 1.0`，校验消息顺序并将时间与工作量预算传递给策略层；支持 `--silent-stderr 1` 以适配合流标准输出/错误流的对战平台。
+- **`observation.cpp` / `belief.cpp`**：按己方视角维护棋盘状态，并基于公开战果与全局兵种数量约束持续追踪敌方暗子的合法类型域。
+- **`strategy.cpp`**：内置 `random`（随机合法着法）与 `heuristic`（结合吃子期望与位置特征的启发式评估）两套基准策略。
+- **`tools/arena.py`**：以独立进程运行选手程序与本地裁判 `junqi_referee`，双方仅接收自身布阵与协议公开事件，严格隔离私密信息。支持统计胜负平、异常/违规归因与响应耗时；当同种子、同布阵哈希的交换先后手配对达到 2 组及以上时，自动计算配对 Bootstrap 95% 置信区间。
+
+## 目录结构
 
 ```text
 junqi-framework/
 ├── include/junqi/
-│   ├── rules.hpp          # Board geometry, legal move generation, combat, quiet-31 rules
-│   ├── budget.hpp         # Wall-clock & work deadline enforcement
-│   ├── belief.hpp         # Enemy piece-type constraints
-│   ├── observation.hpp    # Player-side board and public observations
-│   ├── layout.hpp         # Valid random deployment generator
-│   ├── protocol.hpp       # Protocol 1.0 session state machine
-│   ├── referee.hpp        # Isolated local referee (never linked into player)
-│   └── strategy.hpp       # Pluggable baseline strategies (random / heuristic)
-├── src/                   # C++17 implementations & CLI entrypoint (main.cpp)
+│   ├── rules.hpp            # 棋盘几何、合法着法生成、碰子表与 31 步规则
+│   ├── budget.hpp           # 墙钟时间与工作量预算控制
+│   ├── belief.hpp           # 敌方暗子类型约束追踪
+│   ├── observation.hpp      # 选手视角棋盘与公开观测状态
+│   ├── layout.hpp           # 合法随机布阵生成器
+│   ├── protocol.hpp         # 协议 1.0 会话状态机
+│   ├── referee.hpp          # 独立本地裁判（不链接进选手程序）
+│   └── strategy.hpp         # 可插拔基准策略（random / heuristic）
+├── src/                     # C++17 核心实现与命令行入口（main.cpp）
 ├── tools/
-│   ├── referee_main.cpp   # Standalone local referee executable
-│   ├── arena.py           # Seat-swapped matches and paired score statistics
-│   └── differential_test.py # Independent legal-move comparison
+│   ├── referee_main.cpp     # 独立本地裁判可执行程序入口
+│   ├── arena.py             # 交换先后手自动配对赛与统计脚本
+│   └── differential_test.py # 独立 Python 合法着法差分测试脚本
 ├── tests/
-│   ├── framework_tests.cpp # Core C++17 unit tests
-│   └── arena_tests.py      # 15 Arena contract unit tests
-├── config/default.ini     # Default runtime configuration
-├── build.ps1              # Windows (MinGW-w64 g++) build script
-└── Makefile               # Linux / macOS build script
+│   ├── framework_tests.cpp  # C++17 核心单元测试
+│   └── arena_tests.py       # 15 项 Arena 契约单元测试
+├── config/default.ini       # 默认运行配置
+├── build.ps1                # Windows（MinGW-w64 g++）构建脚本
+└── Makefile                 # Linux / macOS 构建脚本
 ```
 
 ---
 
-## Quick Start
+## 快速开始
 
-### 1. Build
+### 1. 编译构建
 
-On Windows, use PowerShell and MinGW-w64 `g++`.
+**Windows**（使用 PowerShell + MinGW-w64 `g++`）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-On Linux or macOS, use `make` with a C++17 compiler.
+**Linux / macOS**（使用 `make` 与支持 C++17 的编译器）：
 
 ```bash
 make all
 ```
 
-This builds three executables in `build/`.
+构建完成后会在 `build/` 目录下生成三个可执行文件：
+- `junqi_player(.exe)`：协议 1.0 选手程序（内置 `heuristic` / `random` 基准策略）
+- `junqi_referee(.exe)`：独立本地裁判程序
+- `junqi_tests(.exe)`：C++17 单元测试程序
 
-- `junqi_player(.exe)` — Protocol 1.0 player with built-in `heuristic` & `random` baselines
-- `junqi_referee(.exe)` — Isolated local referee
-- `junqi_tests(.exe)` — C++17 unit test suite
+### 2. 运行验证测试
 
-### 2. Run Verification Suite
-
-The Windows build passed the C++ framework tests and all 15 Python arena contract tests. The independent Python move generator agreed with the C++ referee on **56,217 legal moves across 3,120 synthetic positions**.
+Windows 构建已通过全部 C++ 框架单元测试与 15 项 Python Arena 契约测试；独立 Python 着法生成器与 C++ 裁判在 **3,120 个合成局面 / 56,217 个合法着法**上完全一致。
 
 ```powershell
-# C++17 unit tests
+# C++17 单元测试
 .\build\junqi_tests.exe
 
-# Arena contract tests (15 tests)
+# Arena 契约测试（15 项）
 python tests/arena_tests.py
 
-# Independent legal-move oracle (3,120 positions / 56,217 moves)
+# 独立合法着法差分测试（3,120 局面 / 56,217 着法）
 python tools/differential_test.py --referee build/junqi_referee.exe
 ```
 
-### 3. Run an Automated Paired Match
+### 3. 运行自动化配对赛
 
-Run `heuristic` against `random` for four games in two pairs. The players swap seats within each pair. The output path must be new.
+以 `heuristic` 对阵 `random` 进行 4 局（2 组交换先后手配对）冒烟测试（输出路径需为新建文件）：
 
 ```powershell
 python tools/arena.py `
@@ -88,12 +89,12 @@ python tools/arena.py `
 
 ---
 
-## Adding a Strategy
+## 接入自定义策略
 
-Pass a callable matching `jq::DecisionFunction` to `ProtocolSession` in `src/main.cpp`. It receives the current `Observer`, the rules, the RNG, and the decision budget, and returns a legal `jq::Move`. See `chooseHeuristicMove` in `src/strategy.cpp` for an example.
+在 `src/main.cpp` 中向 `ProtocolSession` 传入符合 `jq::DecisionFunction` 签名的决策函数即可。该函数接收当前 `Observer`、规则对象、随机数生成器与决策预算，返回合法的 `jq::Move`（可参考 `src/strategy.cpp` 中的 `chooseHeuristicMove` 实现）。
 
 ---
 
-## License
+## 开源协议
 
-Released under the [MIT License](LICENSE).
+本项目基于 [MIT License](LICENSE) 开源。
