@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>军棋 AI 复盘查看器 · Junqi Replay Viewer</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel2: #0b1222;
+    --border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --own-bg: #991b1b;
+    --own-bd: #f87171;
+    --en-bg: #1e3a8a;
+    --en-bd: #60a5fa;
+    --warn: #f59e0b;
+    --good: #22c55e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  header h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: 0.5px; }
+  .header-actions { display: flex; gap: 10px; align-items: center; }
+  button, .file-btn {
+    background: #334155; color: var(--text); border: 1px solid #475569;
+    padding: 6px 12px; border-radius: 6px; font-size: 13px; cursor: pointer;
+    transition: background 0.15s;
+  }
+  button:hover, .file-btn:hover { background: #475569; }
+  button.primary { background: #0284c7; border-color: #38bdf8; }
+  button.primary:hover { background: #0369a1; }
+  input[type=file] { display: none; }
+  main {
+    flex: 1; display: grid; grid-template-columns: minmax(420px, 500px) 1fr;
+    gap: 14px; padding: 14px; overflow: hidden;
+  }
+  .board-wrap {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    overflow: hidden;
+  }
+  #boardSvg { width: 100%; max-height: calc(100vh - 155px); height: auto; user-select: none; }
+  .controls {
+    width: 100%; display: flex; flex-direction: column; gap: 8px; padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .ctrl-row { display: flex; gap: 6px; justify-content: center; align-items: center; }
+  .ctrl-row button { min-width: 44px; padding: 5px 10px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .side {
+    display: flex; flex-direction: column; gap: 12px; overflow: hidden;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .card h2 {
+    margin: 0 0 8px 0; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px;
+  }
+  .stats-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+  }
+  .stat-box {
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px;
+  }
+  .stat-label { font-size: 11px; color: var(--muted); }
+  .stat-val { font-size: 15px; font-weight: 600; margin-top: 2px; }
+  .quiet-bar { height: 6px; background: #1e293b; border-radius: 4px; overflow: hidden; margin-top: 6px; }
+  .quiet-fill { height: 100%; background: var(--good); transition: width 0.2s, background 0.2s; }
+  .inspect-box {
+    font-size: 13px; line-height: 1.6; min-height: 44px; color: #cbd5e1;
+  }
+  .log-card { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .log-list {
+    flex: 1; overflow-y: auto; font-family: Consolas, monospace; font-size: 12.5px;
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 6px;
+  }
+  .log-item {
+    padding: 4px 8px; border-radius: 4px; cursor: pointer; display: flex; justify-content: space-between;
+  }
+  .log-item:hover { background: #1e293b; }
+  .log-item.active { background: #0369a1; color: #fff; }
+  .badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #334155; }
+  .badge.own { background: #7f1d1d; color: #fecaca; }
+  .badge.opp { background: #1e3a8a; color: #bfdbfe; }
+  .drop-overlay {
+    position: fixed; inset: 0; background: rgba(2,132,199,0.25); border: 3px dashed #38bdf8;
+    display: none; align-items: center; justify-content: center; font-size: 22px; font-weight: 600;
+    z-index: 99; pointer-events: none;
+  }
+  .drop-overlay.show { display: flex; }
+</style>
+</head>
+<body>
+<div class="drop-overlay" id="dropOverlay">松开鼠标加载军棋轨迹文件 (.jsonl)</div>
+
+<header>
+  <h1>军棋 AI 复盘查看器 · Junqi Replay Viewer</h1>
+  <div class="header-actions">
+    <span id="fileName" style="font-size:12px;color:#94a3b8;">未加载文件（支持拖拽 .jsonl）</span>
+    <label class="file-btn primary" for="fileInput">打开 Trace (.jsonl)</label>
+    <input type="file" id="fileInput" accept=".jsonl,.json,.txt">
+    <button id="demoBtn">加载示例对局</button>
+  </div>
+</header>
+
+<main>
+  <div class="board-wrap">
+    <svg id="boardSvg" viewBox="0 0 420 760"></svg>
+    <div class="controls">
+      <input type="range" id="plySlider" min="0" max="0" value="0">
+      <div class="ctrl-row">
+        <button id="btnFirst" title="开局">|&lt;</button>
+        <button id="btnPrev" title="上一步 (←)">&lt;</button>
+        <button id="btnPlay" class="primary" title="自动播放 (Space)">▶ 播放</button>
+        <button id="btnNext" title="下一步 (→)">&gt;</button>
+        <button id="btnLast" title="终局">&gt;|</button>
+        <span id="stepIndicator" style="font-size:12px;color:#94a3b8;margin-left:8px;">0 / 0</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="side">
+    <div class="card">
+      <h2>局面状态 · State</h2>
+      <div class="stats-grid">
+        <div class="stat-box"><div class="stat-label">当前手数 (Ply)</div><div class="stat-val" id="stPly">-</div></div>
+        <div class="stat-box"><div class="stat-label">无吃子计数 (31步)</div><div class="stat-val" id="stQuiet">-</div><div class="quiet-bar"><div class="quiet-fill" id="quietFill" style="width:0%"></div></div></div>
+        <div class="stat-box"><div class="stat-label">评估分 (cp)</div><div class="stat-val" id="stScore">-</div></div>
+        <div class="stat-box"><div class="stat-label">深度 / 节点 / 耗时</div><div class="stat-val" id="stSearch" style="font-size:12px;">-</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>敌子公开可行域检查 · 点击棋盘任意敌方棋子</h2>
+      <div class="inspect-box" id="inspectBox">点击棋盘上的蓝色敌方棋子，可查看其编号及当前公开信息下的所有可能兵种。</div>
+    </div>
+
+    <div class="card log-card">
+      <h2>对局步序记录 · Move History（点击跳转，支持 ← / → / 空格）</h2>
+      <div class="log-list" id="logList"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const PIECE_NAMES = ["司","军","师","旅","团","营","连","排","工","雷","炸","旗"];
+const PIECE_FULL  = ["司令","军长","师长","旅长","团长","营长","连长","排长","工兵","地雷","炸弹","军旗"];
+const CAMPS = new Set([11,13,17,21,23,36,38,42,46,48]);
+const HQS   = new Set([1,3,56,58]);
+const RESULT_TEXT = {0:"攻方阵亡", 1:"吃子成功", 2:"同归于尽", 3:"空步移动"};
+
+let frames = []; // Each frame: { ply, board[60], enemyTokens[60], domain[25], flagSquare, quiet, quietLimit, move, ownMove, result, score, depth, nodes, elapsedMs, label }
+let curIdx = 0;
+let playTimer = null;
+
+function sqToRC(s) { return [Math.floor(s / 5), s % 5]; }
+function parseSq(str) {
+  if (!str || str.length !== 2) return -1;
+  const r = str.charCodeAt(0) - 65, c = str.charCodeAt(1) - 48;
+  return (r >= 0 && r < 12 && c >= 0 && c < 5) ? r * 5 + c : -1;
+}
+function sqName(s) {
+  if (s < 0 || s >= 60) return "--";
+  return String.fromCharCode(65 + Math.floor(s / 5)) + (s % 5);
+}
+function sqXY(s) {
+  const [r, c] = sqToRC(s);
+  const x = 50 + c * 80;
+  const y = 38 + r * 58 + (r >= 6 ? 34 : 0); // Mountain gap between row 5 (F) and row 6 (G)
+  return [x, y];
+}
+
+function buildInitialBoard(ownLayout) {
+  const board = new Array(60).fill(0);
+  const enemyTokens = new Array(60).fill(-1);
+  let eid = 0;
+  for (let s = 0; s < 30; s++) {
+    if (!CAMPS.has(s)) { board[s] = -1; enemyTokens[s] = eid++; }
+  }
+  let oid = 0;
+  for (let s = 30; s < 60; s++) {
+    if (!CAMPS.has(s)) {
+      const ch = ownLayout ? ownLayout.charCodeAt(oid++) - 97 : 7;
+      board[s] = (ch >= 0 && ch < 12) ? (ch + 1) : 1;
+    }
+  }
+  return { board, enemyTokens };
+}
+
+function parseTraceText(text) {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const recs = [];
+  for (const l of lines) {
+    try { recs.push(JSON.parse(l)); } catch (_) {}
+  }
+  if (!recs.length) throw new Error("未解析到有效的 JSONL 轨迹行");
+
+  let quietLimit = 31;
+  let curBoard = new Array(60).fill(0);
+  let curEnemy = new Array(60).fill(-1);
+  let curDom = new Array(25).fill(0xFFF);
+  let flagSq = -1;
+  let quiet = 0;
+  const out = [];
+
+  for (const r of recs) {
+    if (r.type === "start") {
+      quietLimit = r.steps || 31;
+      const init = buildInitialBoard(r.own_layout);
+      curBoard = init.board; curEnemy = init.enemyTokens;
+      out.push({
+        ply: 0, board: curBoard.slice(), enemyTokens: curEnemy.slice(), domain: curDom.slice(),
+        flagSquare: -1, quiet: 0, quietLimit, move: null, ownMove: null, result: null,
+        score: null, depth: null, nodes: null, elapsedMs: null,
+        label: `开局 (我方${r.first === 0 ? "先手" : "后手"}, 31步=${quietLimit})`
+      });
+    } else if (r.type === "decision") {
+      curBoard = r.board ? r.board.slice() : curBoard;
+      curEnemy = r.enemy_tokens ? r.enemy_tokens.slice() : curEnemy;
+      curDom = r.domain ? r.domain.slice() : curDom;
+      flagSq = (typeof r.flag_square === "number") ? r.flag_square : flagSq;
+      quiet = (typeof r.quiet === "number") ? r.quiet : quiet;
+      // Attach decision metadata to the latest frame or next event
+      out._pendingDecision = {
+        score: r.stats ? r.stats.score : r.root_value,
+        depth: r.stats ? r.stats.completed_depth : null,
+        nodes: r.stats ? r.stats.nodes : null,
+        elapsedMs: r.elapsed_ms,
+        board: curBoard.slice(), enemyTokens: curEnemy.slice(), domain: curDom.slice(), flagSquare: flagSq
+      };
+    } else if (r.type === "event") {
+      const m = r.move || "";
+      const from = parseSq(m.slice(0, 2)), to = parseSq(m.slice(2, 4));
+      const res = r.result;
+      const ownMove = !!r.own_move;
+      if (out._pendingDecision && ownMove) {
+        curBoard = out._pendingDecision.board.slice();
+        curEnemy = out._pendingDecision.enemyTokens.slice();
+        curDom = out._pendingDecision.domain.slice();
+        flagSq = out._pendingDecision.flagSquare;
+      }
+      if (from >= 0 && to >= 0) {
+        const moverCell = curBoard[from];
+        const moverEid = curEnemy[from];
+        curBoard[from] = 0; curEnemy[from] = -1;
+        if (res === 1 || res === 3) {
+          curBoard[to] = moverCell; curEnemy[to] = moverEid;
+        } else if (res === 2) {
+          curBoard[to] = 0; curEnemy[to] = -1;
+        }
+      }
+      if (Array.isArray(r.flags)) {
+        for (const f of r.flags) {
+          if (f === "A1" || f === "A3") flagSq = parseSq(f);
+        }
+      }
+      quiet = (res === 3) ? (quiet + 1) : 0;
+      const pd = ownMove ? (out._pendingDecision || {}) : {};
+      out._pendingDecision = null;
+      out.push({
+        ply: r.ply || out.length,
+        board: curBoard.slice(), enemyTokens: curEnemy.slice(), domain: curDom.slice(),
+        flagSquare: flagSq, quiet, quietLimit,
+        move: { from, to, str: m }, ownMove, result: res,
+        score: pd.score ?? null, depth: pd.depth ?? null, nodes: pd.nodes ?? null, elapsedMs: pd.elapsedMs ?? null,
+        label: `#${r.ply || out.length} ${ownMove ? "我方" : "敌方"} ${m} · ${RESULT_TEXT[res] || res}`
+      });
+    } else if (r.type === "end") {
+      const endText = r.platform_code === 1 ? "我方胜" : r.platform_code === 0 ? "我方负" : "终局";
+      if (out.length) out[out.length - 1].label += ` [${endText}]`;
+    }
+  }
+  return out;
+}
+
+function drawBoard(frame) {
+  const svg = document.getElementById("boardSvg");
+  const ns = "http://www.w3.org/2000/svg";
+  svg.innerHTML = "";
+
+  const add = (tag, attrs, parent = svg) => {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    parent.appendChild(el);
+    return el;
+  };
+
+  // Arrow marker
+  const defs = add("defs", {});
+  const mk = add("marker", { id: "arrow", markerWidth: 8, markerHeight: 8, refX: 6, refY: 3, orient: "auto" }, defs);
+  add("path", { d: "M0,0 L0,6 L7,3 z", fill: "#facc15" }, mk);
+
+  // Mountain boundary band
+  const [, yF] = sqXY(25);
+  const [, yG] = sqXY(30);
+  add("rect", { x: 24, y: (yF + yG) / 2 - 14, width: 372, height: 28, rx: 6, fill: "#1e293b", stroke: "#334155" });
+  const mText = add("text", { x: 210, y: (yF + yG) / 2 + 5, "text-anchor": "middle", fill: "#64748b", "font-size": 12, "letter-spacing": 6 });
+  mText.textContent = "山 界 · 前 线";
+
+  // Draw roads & rails
+  const drawEdge = (a, b, isRail) => {
+    const [x1, y1] = sqXY(a), [x2, y2] = sqXY(b);
+    if (isRail) {
+      add("line", { x1, y1, x2, y2, stroke: "#64748b", "stroke-width": 4.5 });
+      add("line", { x1, y1, x2, y2, stroke: "#0f172a", "stroke-width": 2, "stroke-dasharray": "6,4" });
+    } else {
+      add("line", { x1, y1, x2, y2, stroke: "#334155", "stroke-width": 1.6 });
+    }
+  };
+  for (let r = 0; r < 12; r++) {
+    for (let c = 0; c < 5; c++) {
+      const s = r * 5 + c;
+      if (c < 4) drawEdge(s, s + 1, r === 1 || r === 5 || r === 6 || r === 10);
+      if (r < 11 && !(r === 5 && (c === 1 || c === 3))) {
+        const isRail = ((c === 0 || c === 4) && r >= 1 && r <= 9) || (r === 5 && c === 2);
+        drawEdge(s, s + 5, isRail);
+      }
+      for (const dc of [-1, 1]) {
+        if (r < 11 && c + dc >= 0 && c + dc < 5) {
+          const t = (r + 1) * 5 + c + dc;
+          if (CAMPS.has(s) || CAMPS.has(t)) drawEdge(s, t, false);
+        }
+      }
+    }
+  }
+
+  // Row/Col labels
+  for (let r = 0; r < 12; r++) {
+    const [, y] = sqXY(r * 5);
+    const t = add("text", { x: 12, y: y + 4, fill: "#64748b", "font-size": 11, "text-anchor": "middle" });
+    t.textContent = String.fromCharCode(65 + r);
+  }
+  for (let c = 0; c < 5; c++) {
+    const [x] = sqXY(c);
+    const t = add("text", { x, y: 14, fill: "#64748b", "font-size": 11, "text-anchor": "middle" });
+    t.textContent = String(c);
+  }
+
+  // Draw squares & pieces
+  for (let s = 0; s < 60; s++) {
+    const [x, y] = sqXY(s);
+    const isFrom = frame.move && frame.move.from === s;
+    const isTo = frame.move && frame.move.to === s;
+    if (CAMPS.has(s)) {
+      add("circle", { cx: x, cy: y, r: 20, fill: "#0f172a", stroke: isTo ? "#facc15" : "#475569", "stroke-width": isTo ? 2.5 : 1.5 });
+    } else if (HQS.has(s)) {
+      add("rect", { x: x - 24, y: y - 16, width: 48, height: 32, rx: 10, fill: "#172554", stroke: isTo ? "#facc15" : "#f59e0b", "stroke-width": 1.8 });
+    } else {
+      add("rect", { x: x - 24, y: y - 16, width: 48, height: 32, rx: 4, fill: "#0f172a", stroke: isTo ? "#facc15" : (isFrom ? "#38bdf8" : "#334155"), "stroke-width": (isFrom || isTo) ? 2.2 : 1.2 });
+    }
+
+    const cell = frame.board[s];
+    if (cell > 0) {
+      const g = add("g", {});
+      add("rect", { x: x - 21, y: y - 13, width: 42, height: 26, rx: 5, fill: "#991b1b", stroke: "#f87171", "stroke-width": 1.5 }, g);
+      const t = add("text", { x, y: y + 5, "text-anchor": "middle", fill: "#fef2f2", "font-size": 14, "font-weight": "bold" }, g);
+      t.textContent = PIECE_NAMES[cell - 1] || "?";
+    } else if (cell < 0) {
+      const eid = frame.enemyTokens[s];
+      const isFlag = (frame.flagSquare === s);
+      const g = add("g", { style: "cursor:pointer" });
+      add("rect", { x: x - 21, y: y - 13, width: 42, height: 26, rx: 5, fill: isFlag ? "#b45309" : "#1e3a8a", stroke: isFlag ? "#fde047" : "#60a5fa", "stroke-width": 1.5 }, g);
+      const t = add("text", { x, y: y + 5, "text-anchor": "middle", fill: "#eff6ff", "font-size": 13, "font-weight": "bold" }, g);
+      if (isFlag) {
+        t.textContent = "旗";
+      } else if (eid >= 0 && frame.domain[eid] && (frame.domain[eid] & (frame.domain[eid] - 1)) === 0) {
+        const onlyType = Math.round(Math.log2(frame.domain[eid]));
+        t.textContent = PIECE_NAMES[onlyType] || "?";
+      } else {
+        t.textContent = "?";
+      }
+      g.addEventListener("click", () => inspectEnemy(frame, s, eid));
+    }
+  }
+
+  // Move arrow
+  if (frame.move && frame.move.from >= 0 && frame.move.to >= 0) {
+    const [x1, y1] = sqXY(frame.move.from), [x2, y2] = sqXY(frame.move.to);
+    add("line", { x1, y1, x2, y2, stroke: "#facc15", "stroke-width": 2.6, "stroke-opacity": 0.85, "marker-end": "url(#arrow)" });
+  }
+}
+
+function inspectEnemy(frame, s, eid) {
+  const box = document.getElementById("inspectBox");
+  if (eid < 0 || eid >= 25) {
+    box.textContent = `格位 ${sqName(s)}：敌方未知棋子`;
+    return;
+  }
+  const dm = frame.domain[eid] ?? 0xFFF;
+  const names = [];
+  for (let t = 0; t < 12; t++) if (dm & (1 << t)) names.push(PIECE_FULL[t]);
+  box.innerHTML = `<strong>格位 ${sqName(s)}（敌方 Token #${eid}）</strong><br>公开可行兵种（共 ${names.length} 种）：<span style="color:#38bdf8">${names.join(" / ")}</span>`;
+}
+
+function renderFrame(idx) {
+  if (!frames.length) return;
+  curIdx = Math.max(0, Math.min(frames.length - 1, idx));
+  const f = frames[curIdx];
+  drawBoard(f);
+
+  document.getElementById("plySlider").value = curIdx;
+  document.getElementById("stepIndicator").textContent = `${curIdx} / ${frames.length - 1}`;
+  document.getElementById("stPly").textContent = f.ply;
+  document.getElementById("stQuiet").textContent = `${f.quiet} / ${f.quietLimit}`;
+  const pct = Math.min(100, (f.quiet / Math.max(1, f.quietLimit)) * 100);
+  const qf = document.getElementById("quietFill");
+  qf.style.width = pct + "%";
+  qf.style.background = pct >= 80 ? "#ef4444" : pct >= 55 ? "#f59e0b" : "#22c55e";
+
+  document.getElementById("stScore").textContent = (f.score !== null && f.score !== undefined) ? `${f.score.toFixed(1)}` : "-";
+  document.getElementById("stSearch").textContent = (f.depth !== null && f.depth !== undefined)
+    ? `d=${f.depth} · ${f.nodes ? (f.nodes/1000).toFixed(0)+"k" : "-"} · ${f.elapsedMs ?? "-"}ms`
+    : "-";
+
+  document.querySelectorAll(".log-item").forEach((el, i) => {
+    el.classList.toggle("active", i === curIdx);
+    if (i === curIdx) el.scrollIntoView({ block: "nearest" });
+  });
+}
+
+function loadFrames(parsed, title) {
+  stopPlay();
+  frames = parsed;
+  document.getElementById("fileName").textContent = title;
+  const slider = document.getElementById("plySlider");
+  slider.max = Math.max(0, frames.length - 1);
+  slider.value = 0;
+
+  const list = document.getElementById("logList");
+  list.innerHTML = "";
+  frames.forEach((f, i) => {
+    const div = document.createElement("div");
+    div.className = "log-item";
+    const badge = f.ownMove === true ? '<span class="badge own">我</span>'
+                : f.ownMove === false ? '<span class="badge opp">敌</span>'
+                : '<span class="badge">始</span>';
+    div.innerHTML = `<span>${badge} ${f.label}</span><span style="color:#64748b">${f.score !== null ? f.score.toFixed(0) : ""}</span>`;
+    div.addEventListener("click", () => renderFrame(i));
+    list.appendChild(div);
+  });
+  renderFrame(0);
+}
+
+function stopPlay() {
+  if (playTimer) { clearInterval(playTimer); playTimer = null; }
+  document.getElementById("btnPlay").textContent = "▶ 播放";
+}
+function togglePlay() {
+  if (playTimer) { stopPlay(); return; }
+  if (!frames.length) return;
+  if (curIdx >= frames.length - 1) renderFrame(0);
+  document.getElementById("btnPlay").textContent = "⏸ 暂停";
+  playTimer = setInterval(() => {
+    if (curIdx >= frames.length - 1) { stopPlay(); return; }
+    renderFrame(curIdx + 1);
+  }, 650);
+}
+
+// Controls
+document.getElementById("btnFirst").onclick = () => { stopPlay(); renderFrame(0); };
+document.getElementById("btnPrev").onclick  = () => { stopPlay(); renderFrame(curIdx - 1); };
+document.getElementById("btnNext").onclick  = () => { stopPlay(); renderFrame(curIdx + 1); };
+document.getElementById("btnLast").onclick  = () => { stopPlay(); renderFrame(frames.length - 1); };
+document.getElementById("btnPlay").onclick  = togglePlay;
+document.getElementById("plySlider").oninput = e => { stopPlay(); renderFrame(Number(e.target.value)); };
+
+document.addEventListener("keydown", e => {
+  if (e.key === "ArrowLeft") { stopPlay(); renderFrame(curIdx - 1); }
+  else if (e.key === "ArrowRight") { stopPlay(); renderFrame(curIdx + 1); }
+  else if (e.key === " ") { e.preventDefault(); togglePlay(); }
+});
+
+// File upload & drag-drop
+function readFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = parseTraceText(reader.result);
+      loadFrames(parsed, `${file.name} (${parsed.length - 1} 手)`);
+    } catch (err) {
+      alert("解析失败：" + err.message);
+    }
+  };
+  reader.readAsText(file, "utf-8");
+}
+document.getElementById("fileInput").onchange = e => { if (e.target.files[0]) readFile(e.target.files[0]); };
+window.addEventListener("dragover", e => { e.preventDefault(); document.getElementById("dropOverlay").classList.add("show"); });
+window.addEventListener("dragleave", e => { if (e.target === document.documentElement) document.getElementById("dropOverlay").classList.remove("show"); });
+window.addEventListener("drop", e => {
+  e.preventDefault();
+  document.getElementById("dropOverlay").classList.remove("show");
+  if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]);
+});
+
+// Built-in demo
+document.getElementById("demoBtn").onclick = () => {
+  const demo = [
+    JSON.stringify({ type:"start", first:0, steps:31, own_layout:"chdgcbkeifgakdeihfjgihjlj" }),
+    JSON.stringify({ type:"event", ply:1, move:"G0H1", result:3, own_move:true, flags:[] }),
+    JSON.stringify({ type:"event", ply:2, move:"F0G0", result:3, own_move:false, flags:[] }),
+    JSON.stringify({ type:"event", ply:3, move:"G2F2", result:1, own_move:true, flags:[] }),
+    JSON.stringify({ type:"event", ply:4, move:"E1F2", result:2, own_move:false, flags:[] }),
+    JSON.stringify({ type:"end", platform_code:1, plies:4 })
+  ].join("\n");
+  loadFrames(parseTraceText(demo), "内置演示对局 (4 手)");
+};
+
+// Render empty board on startup
+drawBoard({ board: new Array(60).fill(0), enemyTokens: new Array(60).fill(-1), domain: new Array(25).fill(0xFFF), flagSquare: -1, move: null });
+</script>
+</body>
+</html>
